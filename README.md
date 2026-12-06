@@ -1,138 +1,148 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# business-date-api
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+**REST API that calculates business dates and hours in Colombia.**
+Give it a start date in UTC and a number of business days and/or hours; it returns the resulting
+date in UTC, skipping weekends, Colombian public holidays and time outside the working day.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
-
-## Description
-
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
+🌐 **Live demo (Swagger UI):** [business-date-api.vercel.app](https://business-date-api.vercel.app)
+· 🇪🇸 [Leer en español](README.es.md)
 
 ```bash
-$ pnpm install
+curl 'https://business-date-api.vercel.app/api/v1/business-date?date=2025-04-10T15:00:00Z&days=5&hours=4'
+# {"date":"2025-04-21T20:00:00Z"}
 ```
 
-## Compile and run the project
+NestJS 11 · TypeScript · Luxon · date-holidays · Swagger / OpenAPI
 
-```bash
-# development
-$ pnpm run start
+## Contents
 
-# watch mode
-$ pnpm run start:dev
+- [The problem](#the-problem)
+- [Business rules](#business-rules)
+- [API](#api)
+- [Worked examples](#worked-examples)
+- [Architecture](#architecture)
+- [Security and robustness](#security-and-robustness)
+- [Run locally](#run-locally)
+- [Known limitations](#known-limitations)
 
-# production mode
-$ pnpm run start:prod
-```
+## The problem
 
-## Run tests
+"Answer within 2 business days" or "resolve within 8 business hours" sounds simple until you
+compute it in code:
 
-```bash
-# unit tests
-$ pnpm run test
+- **Colombian holidays move.** Several holidays are moved to the following Monday by law, and
+  others (Holy Thursday, Good Friday, Ascension, Corpus Christi, Sacred Heart) depend on the date
+  of Easter, so they change every year. A hard-coded list goes stale.
+- **Time zones.** Servers and databases usually store UTC, but the working day happens in
+  `America/Bogota` (UTC−5). Adding hours in UTC gives the wrong answer.
+- **The working day has gaps.** Business hours stop at lunch and at the end of the day, and
+  continue on the next business day.
 
-# e2e tests
-$ pnpm run test:e2e
+Getting any of these wrong produces deadlines that land on a holiday or at night. This API puts
+the rules in one place so every client computes the same date.
 
-# test coverage
-$ pnpm run test:cov
+## Business rules
 
-```
+| Rule | Value |
+|---|---|
+| Time zone for the calculation | `America/Bogota` |
+| Business days | Monday to Friday, excluding Colombian public holidays ([`date-holidays`](https://github.com/commenthol/date-holidays), country `CO`) |
+| Working hours | 08:00–12:00 and 13:00–17:00 |
+| Order of operations | `days` are added first, then `hours` |
+| Adding `days` | Keeps the time of day (minutes set to `00`); a time after 17:00 is moved back to 17:00 |
+| Input and output | UTC, ISO 8601 (`...Z`) |
 
-# Use service
+## API
 
-```bash
-GET /api/v1/business-date
-```
-## Example use local 
+Interactive documentation (OpenAPI) at **`/api/docs`**. The root path `/` redirects there.
 
-```bash
-curl --location 'localhost:3000/api/v1/business-date?date=2025-09-28T23%3A00%3A00Z&days=1' \
-```
+### `GET /api/v1/business-date`
 
-<img width="811" height="620" alt="image" src="https://github.com/user-attachments/assets/ddf5f08a-4d2f-4ca2-b135-dbfceecbfef1" />
+| Query parameter | Type | Required | Description |
+|---|---|---|---|
+| `days` | integer, 1–30 | no | Business days to add |
+| `hours` | integer, 1–24 | no | Business hours to add |
+| `date` | ISO 8601 string | no | Start date in UTC (for example `2025-04-10T15:00:00Z`). Defaults to the current time |
 
+At least one parameter is required.
 
-## Query Parameters
-
-| Parameter | Type                           | Required | Description                               |
-| --------- | ------------------------------ | -------- | ----------------------------------------- |
-| `days`    | number                         | optional | Business days to add (positive integer).  |
-| `hours`   | number                         | optional | Business hours to add (positive integer). |
-| `date`    | string (ISO 8601 UTC with `Z`) | optional | Starting date/time in UTC.                |
-
-## Example response 200
+**200 OK**
 
 ```json
-{
-  "date": "2025-04-21T20:00:00.000Z"
-}
+{ "date": "2025-04-21T20:00:00Z" }
 ```
 
-## Example response 400
+**400 Bad Request**: every validation error uses the same shape:
 
 ```json
-{
-  "error": "InvalidParameters",
-  "message": "You must provide at least 'date' 'days' or 'hours'."
-}
+{ "error": "InvalidParameters", "message": "days cannot be greater than 30" }
 ```
 
-## Deployment
+| Request | `message` |
+|---|---|
+| no parameters | `You must provide at least 'date' 'days' or 'hours'.` |
+| `days=0` | `days must be a positive number` |
+| `days=31` | `days cannot be greater than 30` |
+| `hours=25` | `hours cannot be greater than 24` |
+| `date=abc` | `date must be a valid ISO 8601 date string` |
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+## Worked examples
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Responses produced by this API. Bogotá time in brackets.
+
+| Request | Response | Why |
+|---|---|---|
+| `date=2025-04-10T15:00:00Z&days=5&hours=4` <br>(Thu 10:00) | `2025-04-21T20:00:00Z` <br>(Mon 15:00) | April 17 and 18, 2025 are Holy Thursday and Good Friday. Five business days land on Monday 21 at 10:00; four hours later, with the lunch break, it is 15:00 |
+| `date=2025-04-17T15:00:00Z&days=1` <br>(Holy Thursday 10:00) | `2025-04-21T15:00:00Z` <br>(Mon 10:00) | Skips Good Friday and the weekend |
+| `date=2025-09-28T23:00:00Z&days=1` <br>(Sun 18:00) | `2025-09-29T22:00:00Z` <br>(Mon 17:00) | The time after 17:00 is moved back to 17:00 |
+| `date=2025-12-24T22:00:00Z&hours=2` <br>(Wed 17:00) | `2025-12-26T15:00:00Z` <br>(Fri 10:00) | The day has ended and December 25 is a holiday: the hours start on the 26th at 08:00 |
+
+## Architecture
+
+```
+src/
+├── main.ts                       # bootstrap: ValidationPipe, Helmet, pino, Swagger
+├── app.module.ts                 # global rate limiting (ThrottlerGuard)
+└── business-date/
+    ├── domain/businessDay.ts     # IBusinessDateService: the contract
+    ├── application/              # BusinessDateService: business rules (Luxon + date-holidays)
+    └── infrastructure/           # controller, DTO, Nest module, response type
+```
+
+The controller depends on the abstract `IBusinessDateService`. The Nest module binds it to
+`BusinessDateService`, so the rules can be tested or replaced without touching the HTTP layer.
+
+## Security and robustness
+
+- **Input validation** with `class-validator` and a global `ValidationPipe`: types are converted,
+  limits are enforced (`days` ≤ 30, `hours` ≤ 24) and unknown query parameters are removed.
+- **Uniform errors**: validation errors are returned as `InvalidParameters` with a readable message.
+- **Rate limiting** with `@nestjs/throttler`: 50 requests per minute (`X-RateLimit-*` headers).
+- **Security headers** with Helmet, including a Content Security Policy that only allows the
+  Swagger UI assets it needs.
+- **Structured HTTP logs** with `pino-http`.
+
+## Run locally
+
+Requirements: Node.js 20+ and pnpm.
 
 ```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
+pnpm install
+pnpm run start:dev        # http://localhost:3000 → Swagger UI
+pnpm test                 # unit tests (Jest)
+pnpm run build && pnpm run start:prod
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+The port can be changed with the `PORT` environment variable. The app is deployed to Vercel
+with `vercel.json`.
 
-## Resources
+## Known limitations
 
-Check out a few resources that may come in handy when working with NestJS:
+Found by running the API; they are not fixed yet.
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+- **Minutes are not normalized when adding `hours`.** The result can fall outside working hours
+  or in the lunch break: Friday 16:30 + 1 hour returns 17:30 instead of Monday 08:30, and
+  11:30 + 1 hour returns 12:30 instead of 13:30.
+- **A start time before 08:00 is kept when adding `days`**: 06:00 + 1 day returns 06:00 the next
+  business day.
+- **Without `date`**, the response can include milliseconds (`...05:00:00.756Z`).
