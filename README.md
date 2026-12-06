@@ -23,7 +23,6 @@ NestJS 11 · TypeScript · Luxon · date-holidays · Swagger / OpenAPI
 - [Architecture](#architecture)
 - [Security and robustness](#security-and-robustness)
 - [Run locally](#run-locally)
-- [Known limitations](#known-limitations)
 
 ## The problem
 
@@ -48,8 +47,11 @@ the rules in one place so every client computes the same date.
 | Time zone for the calculation | `America/Bogota` |
 | Business days | Monday to Friday, excluding Colombian public holidays ([`date-holidays`](https://github.com/commenthol/date-holidays), country `CO`) |
 | Working hours | 08:00–12:00 and 13:00–17:00 |
+| Start outside working hours | Moved **back** to the nearest working moment: weekend, holiday or before 08:00 → 17:00 of the previous business day; after 17:00 → 17:00; lunch → 12:00 |
 | Order of operations | `days` are added first, then `hours` |
-| Adding `days` | Keeps the time of day (minutes set to `00`); a time after 17:00 is moved back to 17:00 |
+| Adding `days` | Keeps the (normalized) time of day |
+| Adding `hours` | Counted to the minute: skips lunch, nights and non-business days |
+| Precision | Minutes; seconds and milliseconds are dropped |
 | Input and output | UTC, ISO 8601 (`...Z`) |
 
 ## API
@@ -93,8 +95,10 @@ Responses produced by this API. Bogotá time in brackets.
 | Request | Response | Why |
 |---|---|---|
 | `date=2025-04-10T15:00:00Z&days=5&hours=4` <br>(Thu 10:00) | `2025-04-21T20:00:00Z` <br>(Mon 15:00) | April 17 and 18, 2025 are Holy Thursday and Good Friday. Five business days land on Monday 21 at 10:00; four hours later, with the lunch break, it is 15:00 |
-| `date=2025-04-17T15:00:00Z&days=1` <br>(Holy Thursday 10:00) | `2025-04-21T15:00:00Z` <br>(Mon 10:00) | Skips Good Friday and the weekend |
-| `date=2025-09-28T23:00:00Z&days=1` <br>(Sun 18:00) | `2025-09-29T22:00:00Z` <br>(Mon 17:00) | The time after 17:00 is moved back to 17:00 |
+| `date=2025-04-17T15:00:00Z&days=1` <br>(Holy Thursday 10:00) | `2025-04-21T22:00:00Z` <br>(Mon 17:00) | A holiday is moved back to Wednesday 17:00; the next business day is Monday, after Good Friday and the weekend |
+| `date=2025-09-28T23:00:00Z&days=1` <br>(Sun 18:00) | `2025-09-29T22:00:00Z` <br>(Mon 17:00) | Sunday is moved back to Friday 17:00; one business day later is Monday 17:00 |
+| `date=2025-09-26T21:30:00Z&hours=1` <br>(Fri 16:30) | `2025-09-29T13:30:00Z` <br>(Mon 08:30) | 30 minutes on Friday, 30 on Monday |
+| `date=2025-09-23T16:30:00Z&hours=1` <br>(Tue 11:30) | `2025-09-23T18:30:00Z` <br>(Tue 13:30) | The lunch break does not count |
 | `date=2025-12-24T22:00:00Z&hours=2` <br>(Wed 17:00) | `2025-12-26T15:00:00Z` <br>(Fri 10:00) | The day has ended and December 25 is a holiday: the hours start on the 26th at 08:00 |
 
 ## Architecture
@@ -130,19 +134,10 @@ Requirements: Node.js 20+ and pnpm.
 pnpm install
 pnpm run start:dev        # http://localhost:3000 → Swagger UI
 pnpm test                 # unit tests (Jest)
+pnpm run test:e2e         # HTTP tests against the app (Supertest)
 pnpm run build && pnpm run start:prod
 ```
 
 The port can be changed with the `PORT` environment variable. The app is deployed to Vercel
 with `vercel.json`.
 
-## Known limitations
-
-Found by running the API; they are not fixed yet.
-
-- **Minutes are not normalized when adding `hours`.** The result can fall outside working hours
-  or in the lunch break: Friday 16:30 + 1 hour returns 17:30 instead of Monday 08:30, and
-  11:30 + 1 hour returns 12:30 instead of 13:30.
-- **A start time before 08:00 is kept when adding `days`**: 06:00 + 1 day returns 06:00 the next
-  business day.
-- **Without `date`**, the response can include milliseconds (`...05:00:00.756Z`).
