@@ -23,7 +23,6 @@ NestJS 11 · TypeScript · Luxon · date-holidays · Swagger / OpenAPI
 - [Arquitectura](#arquitectura)
 - [Seguridad y robustez](#seguridad-y-robustez)
 - [Ejecutar en local](#ejecutar-en-local)
-- [Limitaciones conocidas](#limitaciones-conocidas)
 
 ## El problema
 
@@ -48,8 +47,11 @@ concentra las reglas en un solo lugar para que todos los clientes calculen la mi
 | Zona horaria del cálculo | `America/Bogota` |
 | Días hábiles | Lunes a viernes, sin festivos colombianos ([`date-holidays`](https://github.com/commenthol/date-holidays), país `CO`) |
 | Jornada | 08:00–12:00 y 13:00–17:00 |
+| Inicio fuera de la jornada | Se lleva **hacia atrás** al momento laboral más cercano: fin de semana, festivo o antes de las 08:00 → 17:00 del día hábil anterior; después de las 17:00 → 17:00; almuerzo → 12:00 |
 | Orden | Primero se suman los `days` y luego las `hours` |
-| Al sumar `days` | Conserva la hora del día (minutos en `00`); una hora posterior a las 17:00 pasa a las 17:00 |
+| Al sumar `days` | Conserva la hora del día (ya normalizada) |
+| Al sumar `hours` | Se cuentan al minuto: saltan el almuerzo, las noches y los días no hábiles |
+| Precisión | Minutos; se descartan segundos y milisegundos |
 | Entrada y salida | UTC, ISO 8601 (`...Z`) |
 
 ## API
@@ -93,8 +95,10 @@ Respuestas generadas por esta API. Entre paréntesis, la hora de Bogotá.
 | Petición | Respuesta | Por qué |
 |---|---|---|
 | `date=2025-04-10T15:00:00Z&days=5&hours=4` <br>(jue 10:00) | `2025-04-21T20:00:00Z` <br>(lun 15:00) | El 17 y el 18 de abril de 2025 son Jueves y Viernes Santo. Cinco días hábiles llevan al lunes 21 a las 10:00; cuatro horas después, con la pausa del almuerzo, son las 15:00 |
-| `date=2025-04-17T15:00:00Z&days=1` <br>(Jueves Santo 10:00) | `2025-04-21T15:00:00Z` <br>(lun 10:00) | Salta el Viernes Santo y el fin de semana |
-| `date=2025-09-28T23:00:00Z&days=1` <br>(dom 18:00) | `2025-09-29T22:00:00Z` <br>(lun 17:00) | La hora posterior a las 17:00 pasa a las 17:00 |
+| `date=2025-04-17T15:00:00Z&days=1` <br>(Jueves Santo 10:00) | `2025-04-21T22:00:00Z` <br>(lun 17:00) | El festivo se lleva al miércoles 17:00; el siguiente día hábil es el lunes, después del Viernes Santo y el fin de semana |
+| `date=2025-09-28T23:00:00Z&days=1` <br>(dom 18:00) | `2025-09-29T22:00:00Z` <br>(lun 17:00) | El domingo se lleva al viernes 17:00; un día hábil después es el lunes 17:00 |
+| `date=2025-09-26T21:30:00Z&hours=1` <br>(vie 16:30) | `2025-09-29T13:30:00Z` <br>(lun 08:30) | 30 minutos el viernes y 30 el lunes |
+| `date=2025-09-23T16:30:00Z&hours=1` <br>(mar 11:30) | `2025-09-23T18:30:00Z` <br>(mar 13:30) | El almuerzo no cuenta |
 | `date=2025-12-24T22:00:00Z&hours=2` <br>(mié 17:00) | `2025-12-26T15:00:00Z` <br>(vie 10:00) | La jornada ya terminó y el 25 de diciembre es festivo: las horas empiezan el 26 a las 08:00 |
 
 ## Arquitectura
@@ -131,19 +135,10 @@ Requisitos: Node.js 20+ y pnpm.
 pnpm install
 pnpm run start:dev        # http://localhost:3000 → Swagger UI
 pnpm test                 # pruebas unitarias (Jest)
+pnpm run test:e2e         # pruebas HTTP contra la app (Supertest)
 pnpm run build && pnpm run start:prod
 ```
 
 El puerto se cambia con la variable de entorno `PORT`. La app se despliega en Vercel con
 `vercel.json`.
 
-## Limitaciones conocidas
-
-Encontradas al ejecutar la API; aún no están corregidas.
-
-- **Al sumar `hours` no se normalizan los minutos.** El resultado puede quedar fuera de la jornada
-  o en el almuerzo: viernes 16:30 + 1 hora devuelve 17:30 en lugar del lunes 08:30, y
-  11:30 + 1 hora devuelve 12:30 en lugar de 13:30.
-- **Al sumar `days` se conserva una hora anterior a las 08:00**: 06:00 + 1 día devuelve las 06:00
-  del siguiente día hábil.
-- **Sin `date`**, la respuesta puede incluir milisegundos (`...05:00:00.756Z`).
